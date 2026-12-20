@@ -218,10 +218,13 @@ fun ReaderScreen(
                 }
             }
     ) {
-        val viewportWidthPx = with(density) { maxWidth.toPx() }
-        val viewportHeightPx = with(density) { maxHeight.toPx() }
-        val minHorizPadPx = with(density) { RoundScreenGeometry.safeHorizontalPadding(maxWidth).toPx() }
-        val verticalPadDp = RoundScreenGeometry.safeVerticalPadding(maxHeight)
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        val viewportWidthPx = with(density) { screenWidth.toPx() }
+        val viewportHeightPx = with(density) { screenHeight.toPx() }
+        val horizontalPadDp = RoundScreenGeometry.safeHorizontalPadding(screenWidth)
+        val minHorizPadPx = with(density) { horizontalPadDp.toPx() }
+        val verticalPadDp = RoundScreenGeometry.safeVerticalPadding(screenHeight)
 
         if (isLoading || chapterContent == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -396,7 +399,7 @@ fun ReaderScreen(
                     color = RoundColors.SurfaceDark,
                     border = BorderStroke(1.dp, RoundColors.BorderSubtle),
                     modifier = Modifier
-                        .size((minOf(maxWidth, maxHeight) * 0.82f))
+                        .size((minOf(screenWidth, screenHeight) * 0.82f))
                         .clip(CircleShape)
                         .clickable(enabled = false) {}
                 ) {
@@ -496,8 +499,8 @@ fun ReaderScreen(
                     state = tocListState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = RoundScreenGeometry.safeHorizontalPadding(maxWidth),
-                        end = RoundScreenGeometry.safeHorizontalPadding(maxWidth),
+                        start = horizontalPadDp,
+                        end = horizontalPadDp,
                         top = verticalPadDp,
                         bottom = verticalPadDp + 12.dp
                     ),
