@@ -1,6 +1,10 @@
 package com.roundreader.watch.epub
 
+import java.io.BufferedInputStream
+import java.io.BufferedReader
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStreamReader
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
@@ -13,27 +17,22 @@ object TxtParser {
         RegexOption.IGNORE_CASE
     )
 
+    private data class CachedTxtBook(
+        val cacheKey: String,
+        val metadata: EpubMetadata,
+        val chapters: List<Pair<String, List<String>>>
+    )
+
+    @Volatile
+    private var cachedBook: CachedTxtBook? = null
+
     fun parseMetadata(file: File): EpubMetadata {
-        val text = readTextSmart(file)
-        val lines = text.lines()
-        val chapters = splitChapters(lines)
-        val spineHrefs = chapters.indices.map { "txt_chapter_$it" }
-        val tocItems = chapters.mapIndexed { idx, (title, _) ->
-            EpubTocItem(title = title, chapterIndex = idx, href = "txt_chapter_$idx")
-        }
-        return EpubMetadata(
-            title = file.nameWithoutExtension,
-            author = "TXT 本地电子书",
-            coverBytes = null,
-            spineHrefs = spineHrefs,
-            tocItems = tocItems
-        )
+        return getOrParseBook(file).metadata
     }
 
     fun loadChapter(file: File, chapterIndex: Int, fallbackTitle: String): EpubChapterContent {
-        val text = readTextSmart(file)
-        val chapters = splitChapters(text.lines())
-        val (title, paragraphs) = chapters.getOrNull(chapterIndex)
+        val book = getOrParseBook(file)
+        val (title, paragraphs) = book.chapters.getOrNull(chapterIndex)
             ?: (fallbackTitle to listOf("章节内容为空"))
         return EpubChapterContent(
             index = chapterIndex,
@@ -42,54 +41,93 @@ object TxtParser {
         )
     }
 
-    private fun splitChapters(lines: List<String>): List<Pair<String, List<String>>> {
-        val result = mutableListOf<Pair<String, List<String>>>()
+    @Synchronized
+    private fun getOrParseBook(file: File): CachedTxtBook {
+        val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        cachedBook?.let { if (it.cacheKey == key) return it }
+
+        val (charset, skipBomBytes) = detectCharset(file)
+        val chapters = mutableListOf<Pair<String, List<String>>>()
         var currentTitle = "正文"
         var currentParagraphs = mutableListOf<String>()
 
-        for (rawLine in lines) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            if (line.length <= 45 && chapterRegex.matches(line)) {
-                if (currentParagraphs.isNotEmpty()) {
-                    result.add(currentTitle to currentParagraphs)
-                    currentParagraphs = mutableListOf()
-                }
-                currentTitle = line
-            } else {
-                currentParagraphs.add(line)
-                if (currentParagraphs.size >= 180) {
-                    // Prevent single huge chapter without headings from lagging UI
-                    val partIdx = result.size + 1
-                    val partTitle = if (currentTitle == "正文") "第 $partIdx 节" else currentTitle
-                    result.add(Pair(partTitle, currentParagraphs))
-                    currentParagraphs = mutableListOf()
+        BufferedInputStream(FileInputStream(file), 32 * 1024).use { bis ->
+            if (skipBomBytes > 0) {
+                bis.skip(skipBomBytes.toLong())
+            }
+            BufferedReader(InputStreamReader(bis, charset), 32 * 1024).use { reader ->
+                var rawLine = reader.readLine()
+                while (rawLine != null) {
+                    val line = rawLine.trim()
+                    if (line.isNotEmpty()) {
+                        if (line.length <= 45 && chapterRegex.matches(line)) {
+                            if (currentParagraphs.isNotEmpty()) {
+                                chapters.add(currentTitle to currentParagraphs)
+                                currentParagraphs = mutableListOf()
+                            }
+                            currentTitle = line
+                        } else {
+                            currentParagraphs.add(line)
+                            if (currentParagraphs.size >= 180) {
+                                val partIdx = chapters.size + 1
+                                val partTitle = if (currentTitle == "正文") "第 $partIdx 节" else currentTitle
+                                chapters.add(Pair(partTitle, currentParagraphs))
+                                currentParagraphs = mutableListOf()
+                            }
+                        }
+                    }
+                    rawLine = reader.readLine()
                 }
             }
         }
-        if (currentParagraphs.isNotEmpty() || result.isEmpty()) {
-            result.add(currentTitle to currentParagraphs)
+
+        if (currentParagraphs.isNotEmpty() || chapters.isEmpty()) {
+            chapters.add(currentTitle to currentParagraphs)
         }
-        return result
+
+        val spineHrefs = chapters.indices.map { "txt_chapter_$it" }
+        val tocItems = chapters.mapIndexed { idx, (title, _) ->
+            EpubTocItem(title = title, chapterIndex = idx, href = "txt_chapter_$idx")
+        }
+        val metadata = EpubMetadata(
+            title = file.nameWithoutExtension,
+            author = "TXT 本地电子书",
+            coverBytes = null,
+            spineHrefs = spineHrefs,
+            tocItems = tocItems
+        )
+
+        return CachedTxtBook(
+            cacheKey = key,
+            metadata = metadata,
+            chapters = chapters
+        ).also { cachedBook = it }
     }
 
-    private fun readTextSmart(file: File): String {
-        val bytes = file.readBytes()
-        if (bytes.size >= 3 &&
-            bytes[0] == 0xEF.toByte() &&
-            bytes[1] == 0xBB.toByte() &&
-            bytes[2] == 0xBF.toByte()
-        ) {
-            return String(bytes, 3, bytes.size - 3, StandardCharsets.UTF_8)
+    private fun detectCharset(file: File): Pair<Charset, Int> {
+        val sample = ByteArray(8192)
+        val readCount = FileInputStream(file).use { fis ->
+            fis.read(sample).coerceAtLeast(0)
         }
+        if (readCount >= 3 &&
+            sample[0] == 0xEF.toByte() &&
+            sample[1] == 0xBB.toByte() &&
+            sample[2] == 0xBF.toByte()
+        ) {
+            return StandardCharsets.UTF_8 to 3
+        }
+        // Trim trailing partial multi-byte sequence at sample boundary before UTF-8 validation
+        val safeLen = (readCount - 4).coerceAtLeast(0)
+        val checkLen = if (readCount < sample.size) readCount else safeLen
         return try {
             val decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+            decoder.decode(ByteBuffer.wrap(sample, 0, checkLen))
+            StandardCharsets.UTF_8 to 0
         } catch (_: Exception) {
             val gbk = runCatching { Charset.forName("GB18030") }.getOrElse { StandardCharsets.UTF_8 }
-            String(bytes, gbk)
+            gbk to 0
         }
     }
 }
