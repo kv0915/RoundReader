@@ -61,9 +61,9 @@ object TxtParser {
                 if (currentParagraphs.size >= 180) {
                     // Prevent single huge chapter without headings from lagging UI
                     val partIdx = result.size + 1
-                    result.add(if (currentTitle == "正文") "第 $partIdx 节" else currentTitle to currentParagraphs)
+                    val partTitle = if (currentTitle == "正文") "第 $partIdx 节" else currentTitle
+                    result.add(Pair(partTitle, currentParagraphs))
                     currentParagraphs = mutableListOf()
-                    if (currentTitle == "正文") currentTitle = "正文"
                 }
             }
         }
