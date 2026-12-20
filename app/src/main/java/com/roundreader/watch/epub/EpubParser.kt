@@ -4,28 +4,84 @@ import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.InputStream
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 object EpubParser {
 
+    private data class CachedMetadata(
+        val cacheKey: String,
+        val metadata: EpubMetadata
+    )
+
+    @Volatile
+    private var cachedMetadata: CachedMetadata? = null
+
     /**
-     * Reads all relevant text/metadata entries from an EPUB using ZipInputStream + Jsoup.
+     * Fast O(1) metadata & TOC extraction using ZipFile central directory (no full-book decompression).
      */
     fun parseMetadata(file: File): EpubMetadata {
-        FileInputStream(file).use { fis ->
-            return parseMetadata(fis, fallbackTitle = file.nameWithoutExtension)
+        val key = "${file.absolutePath}:${file.length()}:${file.lastModified()}"
+        cachedMetadata?.let { if (it.cacheKey == key) return it.metadata }
+
+        ZipFile(file).use { zip ->
+            val entryByNormalizedName = linkedMapOf<String, ZipEntry>()
+            val entryByLowerName = hashMapOf<String, ZipEntry>()
+            val enumeration = zip.entries()
+            while (enumeration.hasMoreElements()) {
+                val entry = enumeration.nextElement()
+                if (!entry.isDirectory) {
+                    val norm = normalizeZipPath(entry.name)
+                    entryByNormalizedName[norm] = entry
+                    entryByLowerName[norm.lowercase()] = entry
+                }
+            }
+
+            fun readEntry(path: String): ByteArray? {
+                val norm = normalizeZipPath(path)
+                val entry = entryByNormalizedName[norm] ?: entryByLowerName[norm.lowercase()] ?: return null
+                return zip.getInputStream(entry).use { it.readBytes() }
+            }
+
+            val containerBytes = readEntry("META-INF/container.xml")
+            val opfPath = if (containerBytes != null) {
+                val doc = Jsoup.parse(String(containerBytes, StandardCharsets.UTF_8), "", Parser.xmlParser())
+                doc.selectFirst("rootfile")?.attr("full-path")?.takeIf { it.isNotBlank() }?.let(::normalizeZipPath)
+            } else {
+                null
+            } ?: entryByNormalizedName.keys.firstOrNull { it.endsWith(".opf", ignoreCase = true) } ?: "content.opf"
+
+            val opfBytes = readEntry(opfPath)
+                ?: return EpubMetadata(
+                    title = file.nameWithoutExtension,
+                    author = "Unknown",
+                    coverBytes = null,
+                    spineHrefs = emptyList(),
+                    tocItems = emptyList()
+                )
+
+            val metadata = parseOpfAndToc(
+                opfBytes = opfBytes,
+                opfPath = opfPath,
+                fallbackTitle = file.nameWithoutExtension,
+                allHtmlKeys = entryByNormalizedName.keys.filter {
+                    it.endsWith(".html", true) || it.endsWith(".xhtml", true) || it.endsWith(".htm", true)
+                },
+                readEntry = ::readEntry
+            )
+
+            cachedMetadata = CachedMetadata(key, metadata)
+            return metadata
         }
     }
 
     fun parseMetadata(inputStream: InputStream, fallbackTitle: String = "Untitled"): EpubMetadata {
         val entries = readZipEntries(inputStream)
         val opfPath = resolveOpfPath(entries)
-        val opfDir = opfPath.substringBeforeLast('/', missingDelimiterValue = "")
-
         val opfBytes = findEntry(entries, opfPath)
             ?: return EpubMetadata(
                 title = fallbackTitle,
@@ -34,19 +90,35 @@ object EpubParser {
                 spineHrefs = emptyList(),
                 tocItems = emptyList()
             )
+        return parseOpfAndToc(
+            opfBytes = opfBytes,
+            opfPath = opfPath,
+            fallbackTitle = fallbackTitle,
+            allHtmlKeys = entries.keys.filter {
+                it.endsWith(".html", true) || it.endsWith(".xhtml", true) || it.endsWith(".htm", true)
+            },
+            readEntry = { path -> findEntry(entries, path) }
+        )
+    }
 
+    private fun parseOpfAndToc(
+        opfBytes: ByteArray,
+        opfPath: String,
+        fallbackTitle: String,
+        allHtmlKeys: List<String>,
+        readEntry: (String) -> ByteArray?
+    ): EpubMetadata {
+        val opfDir = opfPath.substringBeforeLast('/', missingDelimiterValue = "")
         val opfDoc = Jsoup.parse(String(opfBytes, StandardCharsets.UTF_8), "", Parser.xmlParser())
         val title = opfDoc.selectFirst("metadata > dc|title, dc\\:title, title")?.text()?.trim()
             ?.takeIf { it.isNotEmpty() } ?: fallbackTitle
         val author = opfDoc.selectFirst("metadata > dc|creator, dc\\:creator, creator")?.text()?.trim()
             ?.takeIf { it.isNotEmpty() } ?: "未知作者"
 
-        // Build manifest map: id -> normalized zip path
         val manifestHrefById = mutableMapOf<String, String>()
-        val manifestMediaById = mutableMapOf<String, String>()
         var navHref: String? = null
         var ncxId: String? = null
-        var coverId: String? = opfDoc.selectFirst("metadata > meta[name=cover]")?.attr("content")
+        val coverId: String? = opfDoc.selectFirst("metadata > meta[name=cover]")?.attr("content")
         var coverHref: String? = null
 
         for (item in opfDoc.select("manifest > item")) {
@@ -58,7 +130,6 @@ object EpubParser {
 
             if (id.isNotEmpty()) {
                 manifestHrefById[id] = fullPath
-                manifestMediaById[id] = mediaType
             }
             if (properties.contains("nav") && navHref == null) {
                 navHref = fullPath
@@ -74,9 +145,8 @@ object EpubParser {
         if (coverHref == null && !coverId.isNullOrBlank()) {
             coverHref = manifestHrefById[coverId]
         }
-        val coverBytes = coverHref?.let { findEntry(entries, it) }
+        val coverBytes = coverHref?.let(readEntry)
 
-        // Spine
         val spineElement = opfDoc.selectFirst("spine")
         if (ncxId == null) {
             ncxId = spineElement?.attr("toc")?.takeIf { it.isNotBlank() }
@@ -90,25 +160,20 @@ object EpubParser {
             }
         }
 
-        // Fallback if spine is empty: collect all html/xhtml entries
         if (spineHrefs.isEmpty()) {
-            entries.keys
-                .filter { it.endsWith(".html", true) || it.endsWith(".xhtml", true) || it.endsWith(".htm", true) }
-                .sorted()
-                .forEach { spineHrefs.add(it) }
+            allHtmlKeys.sorted().forEach { spineHrefs.add(it) }
         }
 
-        // Parse TOC (prefer nav.xhtml, fallback to toc.ncx, fallback to spine)
         val tocItems = mutableListOf<EpubTocItem>()
         if (navHref != null) {
-            findEntry(entries, navHref)?.let { navBytes ->
+            readEntry(navHref)?.let { navBytes ->
                 tocItems.addAll(parseNavXhtml(navBytes, navHref, spineHrefs))
             }
         }
         if (tocItems.isEmpty() && ncxId != null) {
             val ncxPath = manifestHrefById[ncxId]
             if (ncxPath != null) {
-                findEntry(entries, ncxPath)?.let { ncxBytes ->
+                readEntry(ncxPath)?.let { ncxBytes ->
                     tocItems.addAll(parseTocNcx(ncxBytes, ncxPath, spineHrefs))
                 }
             }
@@ -135,7 +200,7 @@ object EpubParser {
     }
 
     /**
-     * Loads and parses a single chapter's plain text paragraphs from an EPUB file.
+     * Loads and parses a single chapter in O(1) using ZipFile random access.
      */
     fun loadChapter(
         file: File,
@@ -146,16 +211,27 @@ object EpubParser {
         val targetPath = spineHrefs.getOrNull(chapterIndex)
             ?: return EpubChapterContent(chapterIndex, fallbackTitle, listOf("章节内容为空"))
 
-        FileInputStream(file).use { fis ->
-            ZipInputStream(fis).use { zis ->
-                var entry = zis.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory && normalizeZipPath(entry.name).equals(targetPath, ignoreCase = true)) {
-                        val bytes = readStreamBytes(zis)
-                        return parseChapterHtml(chapterIndex, bytes, fallbackTitle)
+        val normTarget = normalizeZipPath(targetPath)
+        ZipFile(file).use { zip ->
+            val direct = zip.getEntry(normTarget) ?: zip.getEntry(targetPath)
+            val entry = direct ?: run {
+                val enumeration = zip.entries()
+                var matched: ZipEntry? = null
+                while (enumeration.hasMoreElements()) {
+                    val candidate = enumeration.nextElement()
+                    if (!candidate.isDirectory &&
+                        normalizeZipPath(candidate.name).equals(normTarget, ignoreCase = true)
+                    ) {
+                        matched = candidate
+                        break
                     }
-                    entry = zis.nextEntry
                 }
+                matched
+            }
+
+            if (entry != null) {
+                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                return parseChapterHtml(chapterIndex, bytes, fallbackTitle)
             }
         }
         return EpubChapterContent(chapterIndex, fallbackTitle, listOf("未能读取章节内容"))
@@ -172,7 +248,6 @@ object EpubParser {
         val blocks = doc.body()?.select("h1, h2, h3, h4, h5, h6, p, blockquote, li")
         if (!blocks.isNullOrEmpty()) {
             for (el in blocks) {
-                // Skip nested blocks that are already captured by a parent or child
                 if (el.tagName() == "li" && el.select("p").isNotEmpty()) continue
                 val text = el.text().replace("\u00A0", " ").trim()
                 if (text.isNotEmpty()) {
@@ -273,7 +348,6 @@ object EpubParser {
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val name = normalizeZipPath(entry.name)
-                    // Only buffer metadata, manifests, TOCs, and covers; skip huge media/font blobs during metadata pass
                     val lower = name.lowercase()
                     val isLikelyUseful = lower.endsWith(".xml") ||
                         lower.endsWith(".opf") ||
