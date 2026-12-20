@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -183,13 +184,7 @@ fun LocalFileBrowserScreen(
                     border = BorderStroke(1.dp, RoundColors.AccentAmber),
                     modifier = Modifier.clickable {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
-                            )
-                            runCatching { context.startActivity(intent) }.onFailure {
-                                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                            }
+                            openStoragePermissionSettings(context)
                         } else {
                             legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
                         }
@@ -368,6 +363,27 @@ fun LocalFileBrowserScreen(
             }
         }
     }
+}
+
+private fun openStoragePermissionSettings(context: Context) {
+    val pkgUri = Uri.parse("package:${context.packageName}")
+    val candidates = listOf(
+        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri),
+        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+    )
+    for (intent in candidates) {
+        val launched = runCatching {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }.isSuccess
+        if (launched) return
+    }
+    Toast.makeText(
+        context,
+        "当前手表系统不支持直接跳转权限页，请使用 Wi-Fi 传书",
+        Toast.LENGTH_LONG
+    ).show()
 }
 
 private fun hasStoragePermission(context: Context): Boolean {
