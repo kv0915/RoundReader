@@ -1,7 +1,6 @@
 package com.roundreader.watch.ui.screens
 
 import android.graphics.BitmapFactory
-import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -466,9 +465,10 @@ private fun BookCard(
                     .background(RoundColors.SurfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
-                if (coverBitmap != null) {
+                val bitmap = coverBitmap
+                if (bitmap != null) {
                     Image(
-                        bitmap = coverBitmap,
+                        bitmap = bitmap,
                         contentDescription = book.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
