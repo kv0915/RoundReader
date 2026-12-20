@@ -1,6 +1,9 @@
 package com.roundreader.watch.ui.screens
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -80,6 +83,7 @@ fun BookshelfScreen(
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     var bookToDelete by remember { mutableStateOf<BookEntity?>(null) }
+    var showActionMenu by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -103,8 +107,10 @@ fun BookshelfScreen(
                 true
             }
     ) {
-        val horizontalPad = RoundScreenGeometry.safeHorizontalPadding(maxWidth)
-        val verticalPad = RoundScreenGeometry.safeVerticalPadding(maxHeight)
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        val horizontalPad = RoundScreenGeometry.safeHorizontalPadding(screenWidth)
+        val verticalPad = RoundScreenGeometry.safeVerticalPadding(screenHeight)
 
         LazyColumn(
             state = listState,
@@ -119,11 +125,12 @@ fun BookshelfScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             item(key = "header") {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 4.dp)
+                        .padding(bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = stringResource(R.string.app_name),
@@ -132,52 +139,29 @@ fun BookshelfScreen(
                         color = RoundColors.TextPrimary,
                         letterSpacing = 0.5.sp
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth()
+                    Surface(
+                        shape = CircleShape,
+                        color = RoundColors.SurfaceElevated,
+                        border = BorderStroke(1.dp, RoundColors.BorderSubtle),
+                        modifier = Modifier.clickable { showActionMenu = true }
                     ) {
-                        ActionPill(
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    tint = RoundColors.AccentAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = stringResource(R.string.import_epub),
-                            onClick = onPickLocalEpub
-                        )
-                        val folderLabel = defaultFolderPath?.let { path ->
-                            val name = File(path).name.ifBlank { path }
-                            "${stringResource(R.string.default_folder)}: $name"
-                        } ?: stringResource(R.string.default_folder)
-                        ActionPill(
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Folder,
-                                    contentDescription = null,
-                                    tint = RoundColors.AccentAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = folderLabel,
-                            onClick = onPickDefaultFolder
-                        )
-                        ActionPill(
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Wifi,
-                                    contentDescription = null,
-                                    tint = RoundColors.AccentCyan,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = stringResource(R.string.wifi_transfer),
-                            onClick = onOpenWifiTransfer
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = RoundColors.AccentAmber,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.manage_books),
+                                fontSize = 12.sp,
+                                color = RoundColors.TextPrimary
+                            )
+                        }
                     }
                 }
             }
@@ -213,6 +197,89 @@ fun BookshelfScreen(
                         onClick = { onOpenBook(book) },
                         onLongClick = { bookToDelete = book }
                     )
+                }
+            }
+        }
+
+        // Circular Action Menu Overlay
+        AnimatedVisibility(
+            visible = showActionMenu,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(RoundColors.PureBlack.copy(alpha = 0.88f))
+                    .clickable { showActionMenu = false },
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = RoundColors.SurfaceDark,
+                    border = BorderStroke(1.dp, RoundColors.BorderSubtle),
+                    modifier = Modifier
+                        .size(minOf(screenWidth, screenHeight) * 0.84f)
+                        .clip(CircleShape)
+                        .clickable(enabled = false) {}
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
+                    ) {
+                        ActionPill(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = null,
+                                    tint = RoundColors.AccentAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = stringResource(R.string.import_epub),
+                            onClick = {
+                                showActionMenu = false
+                                onPickLocalEpub()
+                            }
+                        )
+                        val folderLabel = defaultFolderPath?.let { path ->
+                            val name = File(path).name.ifBlank { path }
+                            "${stringResource(R.string.default_folder)}: $name"
+                        } ?: stringResource(R.string.default_folder)
+                        ActionPill(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = RoundColors.AccentAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = folderLabel,
+                            onClick = {
+                                showActionMenu = false
+                                onPickDefaultFolder()
+                            }
+                        )
+                        ActionPill(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Wifi,
+                                    contentDescription = null,
+                                    tint = RoundColors.AccentCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = stringResource(R.string.wifi_transfer),
+                            onClick = {
+                                showActionMenu = false
+                                onOpenWifiTransfer()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -299,10 +366,10 @@ private fun ActionPill(
 ) {
     Surface(
         shape = CircleShape,
-        color = RoundColors.SurfaceDark,
+        color = RoundColors.SurfaceElevated,
         border = BorderStroke(1.dp, RoundColors.BorderSubtle),
         modifier = Modifier
-            .fillMaxWidth(0.84f)
+            .fillMaxWidth(0.92f)
             .clickable(onClick = onClick)
     ) {
         Row(

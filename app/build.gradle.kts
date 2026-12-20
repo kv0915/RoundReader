@@ -22,7 +22,7 @@ android {
     defaultConfig {
         applicationId = "com.roundreader.watch"
         minSdk = 28
-        targetSdk = 34
+        targetSdk = 29
         versionCode = dynamicVersionCode
         versionName = dynamicVersionName
 

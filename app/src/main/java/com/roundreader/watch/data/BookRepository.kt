@@ -7,6 +7,7 @@ import android.provider.MediaStore
 import com.roundreader.watch.epub.EpubChapterContent
 import com.roundreader.watch.epub.EpubMetadata
 import com.roundreader.watch.epub.EpubParser
+import com.roundreader.watch.epub.TxtParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -67,7 +68,11 @@ class BookRepository(
     suspend fun importLocalFile(file: File, folderName: String = "Books"): Result<BookEntity> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val metadata = EpubParser.parseMetadata(file)
+                val metadata = if (file.name.endsWith(".txt", ignoreCase = true)) {
+                    TxtParser.parseMetadata(file)
+                } else {
+                    EpubParser.parseMetadata(file)
+                }
                 val existing = bookDao.getBookByPath(file.absolutePath)
 
                 val coverPath = metadata.coverBytes?.let { bytes ->
@@ -101,7 +106,12 @@ class BookRepository(
         }
 
     suspend fun loadBookMetadata(filePath: String): EpubMetadata = withContext(Dispatchers.IO) {
-        EpubParser.parseMetadata(File(filePath))
+        val file = File(filePath)
+        if (file.name.endsWith(".txt", ignoreCase = true)) {
+            TxtParser.parseMetadata(file)
+        } else {
+            EpubParser.parseMetadata(file)
+        }
     }
 
     suspend fun loadChapter(
@@ -110,7 +120,12 @@ class BookRepository(
         spineHrefs: List<String>,
         fallbackTitle: String
     ): EpubChapterContent = withContext(Dispatchers.IO) {
-        EpubParser.loadChapter(File(filePath), chapterIndex, spineHrefs, fallbackTitle)
+        val file = File(filePath)
+        if (file.name.endsWith(".txt", ignoreCase = true)) {
+            TxtParser.loadChapter(file, chapterIndex, fallbackTitle)
+        } else {
+            EpubParser.loadChapter(file, chapterIndex, spineHrefs, fallbackTitle)
+        }
     }
 
     suspend fun saveProgress(bookId: Long, chapterIndex: Int, itemIndex: Int, itemOffset: Int) {
@@ -170,12 +185,15 @@ class BookRepository(
     fun discoverEpubsInDirectory(dir: File): List<DiscoveredEpub> {
         val byPath = linkedMapOf<String, DiscoveredEpub>()
         dir.listFiles().orEmpty()
-            .filter { it.isFile && !it.name.startsWith(".") && it.name.endsWith(".epub", ignoreCase = true) }
+            .filter {
+                it.isFile && !it.name.startsWith(".") &&
+                    (it.name.endsWith(".epub", ignoreCase = true) || it.name.endsWith(".txt", ignoreCase = true))
+            }
             .forEach { f ->
                 byPath[f.absolutePath] = DiscoveredEpub(name = f.name, file = f)
             }
 
-        // Also query MediaStore for .epub files in this directory (handles Android 11+ Scoped Storage)
+        // Also query MediaStore for .epub / .txt files in this directory
         runCatching {
             val collection = MediaStore.Files.getContentUri("external")
             val projection = arrayOf(
@@ -197,7 +215,9 @@ class BookRepository(
                 val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
                 while (cursor.moveToNext()) {
                     val dataPath = cursor.getString(dataCol) ?: continue
-                    if (!dataPath.endsWith(".epub", ignoreCase = true)) continue
+                    if (!dataPath.endsWith(".epub", ignoreCase = true) && !dataPath.endsWith(".txt", ignoreCase = true)) {
+                        continue
+                    }
                     val fileObj = File(dataPath)
                     if (fileObj.parentFile?.absolutePath == dir.absolutePath && !byPath.containsKey(dataPath)) {
                         val id = cursor.getLong(idCol)
@@ -217,7 +237,11 @@ class BookRepository(
         val cleanName = fileName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[<>:\"/\\\\|?*]"), "_")
             .ifBlank { "book_${System.currentTimeMillis()}.epub" }
-        val finalName = if (cleanName.endsWith(".epub", ignoreCase = true)) cleanName else "$cleanName.epub"
+        val finalName = if (cleanName.endsWith(".epub", ignoreCase = true) || cleanName.endsWith(".txt", ignoreCase = true)) {
+            cleanName
+        } else {
+            "$cleanName.epub"
+        }
         return File(targetDir, finalName) to safeFolder
     }
 

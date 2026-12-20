@@ -100,11 +100,12 @@ fun LocalFileBrowserScreen(
 
     val rootDir = remember { Environment.getExternalStorageDirectory() }
     val initialDir = remember {
+        val docsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
         val downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        if (downloadDir != null && downloadDir.exists() && downloadDir.isDirectory) {
-            downloadDir
-        } else {
-            rootDir
+        when {
+            docsDir != null && docsDir.exists() && docsDir.isDirectory -> docsDir
+            downloadDir != null && downloadDir.exists() && downloadDir.isDirectory -> downloadDir
+            else -> rootDir
         }
     }
 
