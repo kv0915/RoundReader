@@ -241,19 +241,27 @@ object EpubParser {
         val doc = Jsoup.parse(String(bytes, StandardCharsets.UTF_8))
         doc.select("script, style, head").remove()
 
-        val headingTitle = doc.selectFirst("h1, h2, h3")?.text()?.trim()?.takeIf { it.isNotEmpty() }
+        val headingEl = doc.selectFirst("h1, h2, h3")
+        val headingTitle = headingEl?.text()?.replace("\u00A0", " ")?.trim()?.takeIf { it.isNotEmpty() }
         val title = headingTitle ?: fallbackTitle
 
         val paragraphs = mutableListOf<String>()
         val blocks = doc.body()?.select("h1, h2, h3, h4, h5, h6, p, blockquote, li")
         if (!blocks.isNullOrEmpty()) {
             for (el in blocks) {
+                if (el === headingEl) continue
                 if (el.tagName() == "li" && el.select("p").isNotEmpty()) continue
                 val text = el.text().replace("\u00A0", " ").trim()
                 if (text.isNotEmpty()) {
                     paragraphs.add(text)
                 }
             }
+        }
+
+        if (paragraphs.isNotEmpty() &&
+            paragraphs[0].replace(Regex("\\s+"), "") == title.replace(Regex("\\s+"), "")
+        ) {
+            paragraphs.removeAt(0)
         }
 
         if (paragraphs.isEmpty()) {
