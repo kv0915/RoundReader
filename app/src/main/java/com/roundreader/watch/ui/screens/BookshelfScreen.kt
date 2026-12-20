@@ -1,6 +1,8 @@
 package com.roundreader.watch.ui.screens
 
 import android.graphics.BitmapFactory
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -50,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
@@ -63,14 +67,43 @@ import com.roundreader.watch.R
 import com.roundreader.watch.data.BookEntity
 import com.roundreader.watch.ui.components.RoundScreenGeometry
 import com.roundreader.watch.ui.theme.RoundColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+
+private object CoverThumbnailCache {
+    private val cache = LruCache<String, ImageBitmap>(64)
+
+    fun get(path: String?): ImageBitmap? = path?.let { cache.get(it) }
+
+    suspend fun loadDownsampled(path: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        cache.get(path)?.let { return@withContext it }
+        val file = File(path)
+        if (!file.exists()) return@withContext null
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            var sampleSize = 1
+            val targetPx = 128
+            while (bounds.outWidth / (sampleSize * 2) >= targetPx &&
+                bounds.outHeight / (sampleSize * 2) >= targetPx
+            ) {
+                sampleSize *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeFile(path, opts)?.asImageBitmap()?.also { bmp ->
+                cache.put(path, bmp)
+            }
+        }.getOrNull()
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BookshelfScreen(
-    books: List<BookEntity>,
+    books: List<BookEntity>?,
     defaultFolderPath: String?,
     rotaryScrollFlow: SharedFlow<Float>,
     onOpenBook: (BookEntity) -> Unit,
@@ -166,7 +199,7 @@ fun BookshelfScreen(
                 }
             }
 
-            if (books.isEmpty()) {
+            if (books != null && books.isEmpty()) {
                 item(key = "empty") {
                     Column(
                         modifier = Modifier
@@ -190,7 +223,7 @@ fun BookshelfScreen(
                         )
                     }
                 }
-            } else {
+            } else if (!books.isNullOrEmpty()) {
                 items(books, key = { it.id }) { book ->
                     BookCard(
                         book = book,
@@ -399,12 +432,13 @@ private fun BookCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val coverBitmap = remember(book.coverPath) {
-        book.coverPath?.let { path ->
-            val file = File(path)
-            if (file.exists()) {
-                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-            } else null
+    val coverBitmap by produceState<ImageBitmap?>(
+        initialValue = CoverThumbnailCache.get(book.coverPath),
+        key1 = book.coverPath
+    ) {
+        val path = book.coverPath
+        if (path != null && value == null) {
+            value = CoverThumbnailCache.loadDownsampled(path)
         }
     }
 

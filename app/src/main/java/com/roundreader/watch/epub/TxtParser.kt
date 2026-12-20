@@ -105,20 +105,66 @@ object TxtParser {
     }
 
     private fun detectCharset(file: File): Pair<Charset, Int> {
-        val sample = ByteArray(8192)
-        val readCount = FileInputStream(file).use { fis ->
-            fis.read(sample).coerceAtLeast(0)
+        val sample = ByteArray(64 * 1024)
+        var totalRead = 0
+        FileInputStream(file).use { fis ->
+            // Read up to 64KB, or continue until we find non-ASCII bytes so ASCII prefaces don't fool UTF-8 detection
+            while (totalRead < sample.size) {
+                val n = fis.read(sample, totalRead, sample.size - totalRead)
+                if (n <= 0) break
+                totalRead += n
+            }
+            if (totalRead >= 3 &&
+                sample[0] == 0xEF.toByte() &&
+                sample[1] == 0xBB.toByte() &&
+                sample[2] == 0xBF.toByte()
+            ) {
+                return StandardCharsets.UTF_8 to 3
+            }
+            if (totalRead >= 2 &&
+                sample[0] == 0xFF.toByte() &&
+                sample[1] == 0xFE.toByte()
+            ) {
+                return StandardCharsets.UTF_16LE to 2
+            }
+            if (totalRead >= 2 &&
+                sample[0] == 0xFE.toByte() &&
+                sample[1] == 0xFF.toByte()
+            ) {
+                return StandardCharsets.UTF_16BE to 2
+            }
+
+            // If first 64KB is pure ASCII, keep scanning in chunks until we hit non-ASCII bytes
+            var hasNonAscii = hasNonAsciiBytes(sample, totalRead)
+            if (!hasNonAscii) {
+                val chunk = ByteArray(64 * 1024)
+                var scanned = 0
+                while (scanned < 512 * 1024) {
+                    val n = fis.read(chunk)
+                    if (n <= 0) break
+                    scanned += n
+                    if (hasNonAsciiBytes(chunk, n)) {
+                        System.arraycopy(chunk, 0, sample, 0, n)
+                        totalRead = n
+                        hasNonAscii = true
+                        break
+                    }
+                }
+            }
         }
-        if (readCount >= 3 &&
-            sample[0] == 0xEF.toByte() &&
-            sample[1] == 0xBB.toByte() &&
-            sample[2] == 0xBF.toByte()
-        ) {
-            return StandardCharsets.UTF_8 to 3
+
+        // Trim trailing incomplete UTF-8 sequence at buffer boundary
+        var checkLen = totalRead
+        if (checkLen == sample.size && checkLen > 4) {
+            var tail = checkLen - 1
+            while (tail >= checkLen - 4 && (sample[tail].toInt() and 0xC0) == 0x80) {
+                tail--
+            }
+            if (tail >= checkLen - 4 && (sample[tail].toInt() and 0x80) != 0) {
+                checkLen = tail
+            }
         }
-        // Trim trailing partial multi-byte sequence at sample boundary before UTF-8 validation
-        val safeLen = (readCount - 4).coerceAtLeast(0)
-        val checkLen = if (readCount < sample.size) readCount else safeLen
+
         return try {
             val decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -129,5 +175,12 @@ object TxtParser {
             val gbk = runCatching { Charset.forName("GB18030") }.getOrElse { StandardCharsets.UTF_8 }
             gbk to 0
         }
+    }
+
+    private fun hasNonAsciiBytes(buf: ByteArray, len: Int): Boolean {
+        for (i in 0 until len) {
+            if ((buf[i].toInt() and 0x80) != 0) return true
+        }
+        return false
     }
 }

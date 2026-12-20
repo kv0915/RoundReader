@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             RoundReaderTheme {
-                val books by repository.observeAllBooks().collectAsState(initial = emptyList())
+                val books by repository.observeAllBooks().collectAsState(initial = null)
                 val settings by preferences.settings.collectAsState()
                 var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Bookshelf) }
                 var isImportingFile by remember { mutableStateOf(false) }
