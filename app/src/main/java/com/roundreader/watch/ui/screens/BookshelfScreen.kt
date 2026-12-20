@@ -129,34 +129,35 @@ fun BookshelfScreen(
                         color = RoundColors.TextPrimary,
                         letterSpacing = 0.5.sp
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        ActionPill(
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Wifi,
-                                    contentDescription = null,
-                                    tint = RoundColors.AccentCyan,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            label = stringResource(R.string.wifi_transfer),
-                            onClick = onOpenWifiTransfer
-                        )
                         ActionPill(
                             icon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = null,
                                     tint = RoundColors.AccentAmber,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             },
                             label = stringResource(R.string.import_epub),
                             onClick = onPickLocalEpub
+                        )
+                        ActionPill(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Wifi,
+                                    contentDescription = null,
+                                    tint = RoundColors.AccentCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = stringResource(R.string.wifi_transfer),
+                            onClick = onOpenWifiTransfer
                         )
                     }
                 }
@@ -281,17 +282,22 @@ private fun ActionPill(
         shape = CircleShape,
         color = RoundColors.SurfaceDark,
         border = BorderStroke(1.dp, RoundColors.BorderSubtle),
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier
+            .fillMaxWidth(0.84f)
+            .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.Center
         ) {
             icon()
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 color = RoundColors.TextPrimary,
                 maxLines = 1
             )

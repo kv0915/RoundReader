@@ -41,7 +41,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +56,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
@@ -93,7 +91,6 @@ fun ReaderScreen(
     val settings by preferences.settings.collectAsState()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val focusRequester = remember { FocusRequester() }
 
@@ -220,10 +217,8 @@ fun ReaderScreen(
     ) {
         val screenWidth = maxWidth
         val screenHeight = maxHeight
-        val viewportWidthPx = with(density) { screenWidth.toPx() }
-        val viewportHeightPx = with(density) { screenHeight.toPx() }
         val horizontalPadDp = RoundScreenGeometry.safeHorizontalPadding(screenWidth)
-        val minHorizPadPx = with(density) { horizontalPadDp.toPx() }
+        val fixedReaderHorizPadDp = (screenWidth * 0.145f).coerceIn(28.dp, 46.dp)
         val verticalPadDp = RoundScreenGeometry.safeVerticalPadding(screenHeight)
 
         if (isLoading || chapterContent == null) {
@@ -274,30 +269,14 @@ fun ReaderScreen(
                         )
                     },
                 contentPadding = PaddingValues(
+                    start = fixedReaderHorizPadDp,
+                    end = fixedReaderHorizPadDp,
                     top = verticalPadDp,
                     bottom = verticalPadDp + 16.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy((settings.fontSizeSp * 0.55f).dp)
             ) {
                 item(key = "chapter_title_${chapter.index}") {
-                    val itemInsetDp by remember(viewportHeightPx, viewportWidthPx) {
-                        derivedStateOf {
-                            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
-                            val centerY = if (info != null) {
-                                info.offset + info.size / 2f
-                            } else {
-                                viewportHeightPx / 2f
-                            }
-                            val insetPx = RoundScreenGeometry.dynamicHorizontalInsetPx(
-                                itemCenterY = centerY,
-                                viewportHeight = viewportHeightPx,
-                                viewportWidth = viewportWidthPx,
-                                minPaddingPx = minHorizPadPx
-                            )
-                            with(density) { insetPx.toDp() }
-                        }
-                    }
-
                     Text(
                         text = chapter.title,
                         fontSize = (settings.fontSizeSp + 1f).sp,
@@ -306,42 +285,20 @@ fun ReaderScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = itemInsetDp, vertical = 6.dp)
+                            .padding(vertical = 6.dp)
                     )
                 }
 
                 itemsIndexed(
                     items = chapter.paragraphs,
                     key = { idx, _ -> "p_${chapter.index}_$idx" }
-                ) { index, paragraph ->
-                    val listIndex = index + 1
-                    val dynamicPadDp by remember(viewportHeightPx, viewportWidthPx, listIndex) {
-                        derivedStateOf {
-                            val info = listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.index == listIndex }
-                            val centerY = if (info != null) {
-                                (info.offset + info.size / 2f).coerceIn(0f, viewportHeightPx)
-                            } else {
-                                viewportHeightPx / 2f
-                            }
-                            val insetPx = RoundScreenGeometry.dynamicHorizontalInsetPx(
-                                itemCenterY = centerY,
-                                viewportHeight = viewportHeightPx,
-                                viewportWidth = viewportWidthPx,
-                                minPaddingPx = minHorizPadPx
-                            )
-                            with(density) { insetPx.toDp() }
-                        }
-                    }
-
+                ) { _, paragraph ->
                     Text(
                         text = paragraph,
                         fontSize = settings.fontSizeSp.sp,
                         lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
                         color = RoundColors.ReadingText,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = dynamicPadDp)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 

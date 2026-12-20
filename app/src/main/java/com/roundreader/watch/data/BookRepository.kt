@@ -45,6 +45,17 @@ class BookRepository(
             }
         }
 
+    suspend fun importPickedFile(sourceFile: File, folderName: String = "Books"): Result<BookEntity> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val (destFile, safeFolder) = resolveUploadTargetFile(sourceFile.name, folderName)
+                if (sourceFile.absolutePath != destFile.absolutePath) {
+                    sourceFile.copyTo(destFile, overwrite = true)
+                }
+                importLocalFile(destFile, safeFolder).getOrThrow()
+            }
+        }
+
     suspend fun importLocalFile(file: File, folderName: String = "Books"): Result<BookEntity> =
         withContext(Dispatchers.IO) {
             runCatching {

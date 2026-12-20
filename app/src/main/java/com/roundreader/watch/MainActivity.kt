@@ -6,9 +6,7 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,6 +23,7 @@ import com.roundreader.watch.data.BookRepository
 import com.roundreader.watch.data.ReaderPreferences
 import com.roundreader.watch.ui.components.EdgeSwipeBackContainer
 import com.roundreader.watch.ui.screens.BookshelfScreen
+import com.roundreader.watch.ui.screens.LocalFileBrowserScreen
 import com.roundreader.watch.ui.screens.ReaderScreen
 import com.roundreader.watch.ui.screens.WifiTransferScreen
 import com.roundreader.watch.ui.theme.RoundReaderTheme
@@ -35,6 +34,7 @@ sealed interface AppRoute {
     data object Bookshelf : AppRoute
     data class Reader(val book: BookEntity) : AppRoute
     data object WifiTransfer : AppRoute
+    data object FileBrowser : AppRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -56,32 +56,8 @@ class MainActivity : ComponentActivity() {
             RoundReaderTheme {
                 val books by repository.observeAllBooks().collectAsState(initial = emptyList())
                 var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Bookshelf) }
+                var isImportingFile by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
-
-                val epubPickerLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.OpenDocument()
-                ) { uri ->
-                    if (uri != null) {
-                        scope.launch {
-                            repository.importFromUri(uri).fold(
-                                onSuccess = { book ->
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        getString(R.string.import_success, book.title),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
-                                onFailure = { err ->
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        getString(R.string.import_failed, err.message ?: ""),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            )
-                        }
-                    }
-                }
 
                 // Keep system bars hidden when switching routes
                 LaunchedEffect(currentRoute) {
@@ -116,19 +92,46 @@ class MainActivity : ComponentActivity() {
                                     currentRoute = AppRoute.WifiTransfer
                                 },
                                 onPickLocalEpub = {
-                                    epubPickerLauncher.launch(
-                                        arrayOf(
-                                            "application/epub+zip",
-                                            "application/octet-stream",
-                                            "*/*"
-                                        )
-                                    )
+                                    currentRoute = AppRoute.FileBrowser
                                 },
                                 onDeleteBook = { book ->
                                     scope.launch {
                                         repository.deleteBook(book)
                                     }
                                 }
+                            )
+                        }
+
+                        AppRoute.FileBrowser -> {
+                            LocalFileBrowserScreen(
+                                rotaryScrollFlow = rotaryScrollFlow,
+                                isImporting = isImportingFile,
+                                onSelectEpub = { file ->
+                                    if (!isImportingFile) {
+                                        isImportingFile = true
+                                        scope.launch {
+                                            repository.importPickedFile(file).fold(
+                                                onSuccess = { book ->
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        getString(R.string.import_success, book.title),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                    currentRoute = AppRoute.Bookshelf
+                                                },
+                                                onFailure = { err ->
+                                                    Toast.makeText(
+                                                        this@MainActivity,
+                                                        getString(R.string.import_failed, err.message ?: ""),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            )
+                                            isImportingFile = false
+                                        }
+                                    }
+                                },
+                                onBack = navigateBack
                             )
                         }
 
