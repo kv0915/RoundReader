@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -67,10 +68,12 @@ import java.io.File
 @Composable
 fun BookshelfScreen(
     books: List<BookEntity>,
+    defaultFolderPath: String?,
     rotaryScrollFlow: SharedFlow<Float>,
     onOpenBook: (BookEntity) -> Unit,
     onOpenWifiTransfer: () -> Unit,
     onPickLocalEpub: () -> Unit,
+    onPickDefaultFolder: () -> Unit,
     onDeleteBook: (BookEntity) -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -146,6 +149,22 @@ fun BookshelfScreen(
                             },
                             label = stringResource(R.string.import_epub),
                             onClick = onPickLocalEpub
+                        )
+                        val folderLabel = defaultFolderPath?.let { path ->
+                            val name = File(path).name.ifBlank { path }
+                            "${stringResource(R.string.default_folder)}: $name"
+                        } ?: stringResource(R.string.default_folder)
+                        ActionPill(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = RoundColors.AccentAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = folderLabel,
+                            onClick = onPickDefaultFolder
                         )
                         ActionPill(
                             icon = {
@@ -299,7 +318,8 @@ private fun ActionPill(
                 text = label,
                 fontSize = 13.sp,
                 color = RoundColors.TextPrimary,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

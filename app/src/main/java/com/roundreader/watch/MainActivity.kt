@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -14,9 +15,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.roundreader.watch.data.AppDatabase
 import com.roundreader.watch.data.BookEntity
 import com.roundreader.watch.data.BookRepository
@@ -35,6 +39,7 @@ sealed interface AppRoute {
     data class Reader(val book: BookEntity) : AppRoute
     data object WifiTransfer : AppRoute
     data object FileBrowser : AppRoute
+    data object FolderPicker : AppRoute
 }
 
 class MainActivity : ComponentActivity() {
@@ -55,13 +60,36 @@ class MainActivity : ComponentActivity() {
         setContent {
             RoundReaderTheme {
                 val books by repository.observeAllBooks().collectAsState(initial = emptyList())
+                val settings by preferences.settings.collectAsState()
                 var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Bookshelf) }
                 var isImportingFile by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
+                val lifecycleOwner = LocalLifecycleOwner.current
 
-                // Keep system bars hidden when switching routes
-                LaunchedEffect(currentRoute) {
+                // Keep system bars hidden and sync default bookshelf folder
+                LaunchedEffect(currentRoute, settings.defaultBookshelfDir) {
                     hideSystemBars()
+                    val defaultDir = settings.defaultBookshelfDir
+                    if (currentRoute == AppRoute.Bookshelf && !defaultDir.isNullOrBlank()) {
+                        repository.syncDefaultFolder(defaultDir, preferences)
+                    }
+                }
+
+                DisposableEffect(lifecycleOwner, settings.defaultBookshelfDir) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            val defaultDir = settings.defaultBookshelfDir
+                            if (!defaultDir.isNullOrBlank()) {
+                                scope.launch {
+                                    repository.syncDefaultFolder(defaultDir, preferences)
+                                }
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
                 }
 
                 val canGoBack = currentRoute != AppRoute.Bookshelf
@@ -81,6 +109,7 @@ class MainActivity : ComponentActivity() {
                         AppRoute.Bookshelf -> {
                             BookshelfScreen(
                                 books = books,
+                                defaultFolderPath = settings.defaultBookshelfDir,
                                 rotaryScrollFlow = rotaryScrollFlow,
                                 onOpenBook = { book ->
                                     scope.launch {
@@ -94,9 +123,12 @@ class MainActivity : ComponentActivity() {
                                 onPickLocalEpub = {
                                     currentRoute = AppRoute.FileBrowser
                                 },
+                                onPickDefaultFolder = {
+                                    currentRoute = AppRoute.FolderPicker
+                                },
                                 onDeleteBook = { book ->
                                     scope.launch {
-                                        repository.deleteBook(book)
+                                        repository.deleteBook(book, preferences)
                                     }
                                 }
                             )
@@ -104,13 +136,15 @@ class MainActivity : ComponentActivity() {
 
                         AppRoute.FileBrowser -> {
                             LocalFileBrowserScreen(
+                                repository = repository,
                                 rotaryScrollFlow = rotaryScrollFlow,
                                 isImporting = isImportingFile,
-                                onSelectEpub = { file ->
+                                selectFolderMode = false,
+                                onSelectEpub = { discovered ->
                                     if (!isImportingFile) {
                                         isImportingFile = true
                                         scope.launch {
-                                            repository.importPickedFile(file).fold(
+                                            repository.importDiscoveredEpub(discovered, preferences).fold(
                                                 onSuccess = { book ->
                                                     Toast.makeText(
                                                         this@MainActivity,
@@ -130,6 +164,24 @@ class MainActivity : ComponentActivity() {
                                             isImportingFile = false
                                         }
                                     }
+                                },
+                                onBack = navigateBack
+                            )
+                        }
+
+                        AppRoute.FolderPicker -> {
+                            LocalFileBrowserScreen(
+                                repository = repository,
+                                rotaryScrollFlow = rotaryScrollFlow,
+                                isImporting = isImportingFile,
+                                selectFolderMode = true,
+                                onSelectEpub = {},
+                                onSelectFolder = { dir ->
+                                    preferences.updateDefaultBookshelfDir(dir.absolutePath)
+                                    scope.launch {
+                                        repository.syncDefaultFolder(dir.absolutePath, preferences)
+                                    }
+                                    currentRoute = AppRoute.Bookshelf
                                 },
                                 onBack = navigateBack
                             )

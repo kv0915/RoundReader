@@ -7,6 +7,10 @@
     <string name="storage_permission_hint">Storage permission is needed to browse local .epub files.</string>
     <string name="empty_folder">No .epub files or folders here</string>
     <string name="importing_epub">Importing…</string>
+    <string name="default_folder">Default Folder</string>
+    <string name="set_as_default_folder">Set as Default Folder</string>
+    <string name="rotary_on">Crown: On</string>
+    <string name="rotary_off">Crown: Off</string>
     <string name="empty_bookshelf">No books yet.\nUse Wi-Fi or Import to add .epub files.</string>
     <string name="delete_book_title">Remove this book?</string>
     <string name="cancel">Cancel</string>

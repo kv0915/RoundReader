@@ -1,7 +1,9 @@
 package com.roundreader.watch.data
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
 import com.roundreader.watch.epub.EpubChapterContent
 import com.roundreader.watch.epub.EpubMetadata
 import com.roundreader.watch.epub.EpubParser
@@ -11,6 +13,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+
+data class DiscoveredEpub(
+    val name: String,
+    val file: File,
+    val contentUri: Uri? = null
+)
 
 class BookRepository(
     private val context: Context,
@@ -117,12 +125,90 @@ class BookRepository(
         }
     }
 
-    suspend fun deleteBook(book: BookEntity) {
+    suspend fun deleteBook(book: BookEntity, preferences: ReaderPreferences? = null) {
         withContext(Dispatchers.IO) {
-            runCatching { File(book.filePath).delete() }
+            // Only remove from bookshelf DB & exclude from auto-sync; never delete the user's source EPUB file
+            preferences?.addExcludedPath(book.filePath)
             book.coverPath?.let { runCatching { File(it).delete() } }
             bookDao.deleteBook(book)
         }
+    }
+
+    suspend fun importDiscoveredEpub(
+        item: DiscoveredEpub,
+        preferences: ReaderPreferences? = null
+    ): Result<BookEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sourcePath = item.file.absolutePath
+            preferences?.removeExcludedPath(sourcePath)
+            if (item.file.exists() && item.file.canRead()) {
+                importLocalFile(item.file, item.file.parentFile?.name ?: "Books").getOrThrow()
+            } else if (item.contentUri != null) {
+                importFromUri(item.contentUri, item.file.parentFile?.name ?: "Books").getOrThrow()
+            } else {
+                error("无法读取文件: ${item.name}")
+            }
+        }
+    }
+
+    suspend fun syncDefaultFolder(folderPath: String, preferences: ReaderPreferences) =
+        withContext(Dispatchers.IO) {
+            val dir = File(folderPath)
+            if (!dir.exists() || !dir.isDirectory) return@withContext
+            val excluded = preferences.getExcludedPaths()
+            val existingPaths = bookDao.getAllBooksOnce().map { it.filePath }.toSet()
+            val discovered = discoverEpubsInDirectory(dir)
+            for (epub in discovered) {
+                val path = epub.file.absolutePath
+                if (path in excluded || path in existingPaths) continue
+                runCatching {
+                    importDiscoveredEpub(epub, preferences = null)
+                }
+            }
+        }
+
+    fun discoverEpubsInDirectory(dir: File): List<DiscoveredEpub> {
+        val byPath = linkedMapOf<String, DiscoveredEpub>()
+        dir.listFiles().orEmpty()
+            .filter { it.isFile && !it.name.startsWith(".") && it.name.endsWith(".epub", ignoreCase = true) }
+            .forEach { f ->
+                byPath[f.absolutePath] = DiscoveredEpub(name = f.name, file = f)
+            }
+
+        // Also query MediaStore for .epub files in this directory (handles Android 11+ Scoped Storage)
+        runCatching {
+            val collection = MediaStore.Files.getContentUri("external")
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns._ID,
+                MediaStore.Files.FileColumns.DISPLAY_NAME,
+                MediaStore.Files.FileColumns.DATA
+            )
+            val selection = "${MediaStore.Files.FileColumns.DATA} LIKE ?"
+            val dirPrefix = dir.absolutePath.trimEnd('/') + "/%"
+            context.contentResolver.query(
+                collection,
+                projection,
+                selection,
+                arrayOf(dirPrefix),
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
+                while (cursor.moveToNext()) {
+                    val dataPath = cursor.getString(dataCol) ?: continue
+                    if (!dataPath.endsWith(".epub", ignoreCase = true)) continue
+                    val fileObj = File(dataPath)
+                    if (fileObj.parentFile?.absolutePath == dir.absolutePath && !byPath.containsKey(dataPath)) {
+                        val id = cursor.getLong(idCol)
+                        val uri = ContentUris.withAppendedId(collection, id)
+                        val displayName = cursor.getString(nameCol) ?: fileObj.name
+                        byPath[dataPath] = DiscoveredEpub(name = displayName, file = fileObj, contentUri = uri)
+                    }
+                }
+            }
+        }
+        return byPath.values.sortedBy { it.name.lowercase() }
     }
 
     fun resolveUploadTargetFile(fileName: String, folderName: String): Pair<File, String> {

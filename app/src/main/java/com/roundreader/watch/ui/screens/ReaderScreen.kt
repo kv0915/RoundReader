@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -190,7 +189,7 @@ fun ReaderScreen(
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
         rotaryScrollFlow.collect { delta ->
-            if (!showMenu && !showToc) {
+            if (settings.rotaryEnabled && !showMenu && !showToc) {
                 scope.launch {
                     listState.scrollBy(delta * 56f)
                 }
@@ -205,7 +204,7 @@ fun ReaderScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onRotaryScrollEvent { event ->
-                if (!showMenu && !showToc) {
+                if (settings.rotaryEnabled && !showMenu && !showToc) {
                     scope.launch {
                         listState.scrollBy(event.verticalScrollPixels)
                     }
@@ -218,8 +217,8 @@ fun ReaderScreen(
         val screenWidth = maxWidth
         val screenHeight = maxHeight
         val horizontalPadDp = RoundScreenGeometry.safeHorizontalPadding(screenWidth)
-        val fixedReaderHorizPadDp = (screenWidth * 0.145f).coerceIn(28.dp, 46.dp)
-        val verticalPadDp = RoundScreenGeometry.safeVerticalPadding(screenHeight)
+        val fixedReaderHorizPadDp = (screenWidth * 0.06f).coerceIn(10.dp, 16.dp)
+        val verticalPadDp = (screenHeight * 0.10f).coerceIn(20.dp, 36.dp)
 
         if (isLoading || chapterContent == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -255,13 +254,13 @@ fun ReaderScreen(
                                         if (!listState.canScrollForward && chapter.index < totalChapters - 1) {
                                             goToChapter(chapter.index + 1, scrollToEnd = false)
                                         } else {
-                                            listState.animateScrollBy(pageDistance)
+                                            listState.scrollBy(pageDistance)
                                         }
                                     } else {
                                         if (!listState.canScrollBackward && chapter.index > 0) {
                                             goToChapter(chapter.index - 1, scrollToEnd = true)
                                         } else {
-                                            listState.animateScrollBy(-pageDistance)
+                                            listState.scrollBy(-pageDistance)
                                         }
                                     }
                                 }
@@ -389,6 +388,28 @@ fun ReaderScreen(
                             onMinus = { preferences.updateLineHeight(settings.lineHeightMultiplier - 0.1f) },
                             onPlus = { preferences.updateLineHeight(settings.lineHeightMultiplier + 0.1f) }
                         )
+
+                        // Rotary crown toggle
+                        Surface(
+                            shape = CircleShape,
+                            color = RoundColors.SurfaceElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (settings.rotaryEnabled) RoundColors.AccentCyan else RoundColors.BorderSubtle
+                            ),
+                            modifier = Modifier.clickable {
+                                preferences.updateRotaryEnabled(!settings.rotaryEnabled)
+                            }
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (settings.rotaryEnabled) R.string.rotary_on else R.string.rotary_off
+                                ),
+                                fontSize = 11.sp,
+                                color = if (settings.rotaryEnabled) RoundColors.AccentCyan else RoundColors.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
 
                         // TOC & Back to Bookshelf
                         Row(

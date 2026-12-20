@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material3.CircularProgressIndicator
@@ -68,17 +69,27 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.roundreader.watch.R
+import com.roundreader.watch.data.BookRepository
+import com.roundreader.watch.data.DiscoveredEpub
 import com.roundreader.watch.ui.components.RoundScreenGeometry
 import com.roundreader.watch.ui.theme.RoundColors
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
+private sealed interface BrowserEntry {
+    data class Directory(val file: File) : BrowserEntry
+    data class Epub(val item: DiscoveredEpub) : BrowserEntry
+}
+
 @Composable
 fun LocalFileBrowserScreen(
+    repository: BookRepository,
     rotaryScrollFlow: SharedFlow<Float>,
     isImporting: Boolean,
-    onSelectEpub: (File) -> Unit,
+    selectFolderMode: Boolean = false,
+    onSelectEpub: (DiscoveredEpub) -> Unit,
+    onSelectFolder: (File) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -105,6 +116,9 @@ fun LocalFileBrowserScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasPermission = granted || hasStoragePermission(context)
+        if (!hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            openStoragePermissionSettings(context)
+        }
         refreshTrigger++
     }
 
@@ -131,17 +145,20 @@ fun LocalFileBrowserScreen(
         }
     }
 
-    val entries = remember(currentDir, hasPermission, refreshTrigger) {
+    val entries = remember(currentDir, hasPermission, refreshTrigger, selectFolderMode) {
         if (!hasPermission) {
             emptyList()
         } else {
-            val children = currentDir.listFiles().orEmpty()
-            val dirs = children
+            val dirs = currentDir.listFiles().orEmpty()
                 .filter { it.isDirectory && !it.name.startsWith(".") }
                 .sortedBy { it.name.lowercase() }
-            val epubs = children
-                .filter { it.isFile && !it.name.startsWith(".") && it.name.endsWith(".epub", ignoreCase = true) }
-                .sortedBy { it.name.lowercase() }
+                .map { BrowserEntry.Directory(it) }
+            val epubs = if (selectFolderMode) {
+                emptyList()
+            } else {
+                repository.discoverEpubsInDirectory(currentDir)
+                    .map { BrowserEntry.Epub(it) }
+            }
             dirs + epubs
         }
     }
@@ -183,10 +200,10 @@ fun LocalFileBrowserScreen(
                     color = RoundColors.SurfaceElevated,
                     border = BorderStroke(1.dp, RoundColors.AccentAmber),
                     modifier = Modifier.clickable {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            openStoragePermissionSettings(context)
-                        } else {
+                        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
                             legacyPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                        } else {
+                            openStoragePermissionSettings(context)
                         }
                     }
                 ) {
@@ -244,6 +261,33 @@ fun LocalFileBrowserScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(8.dp))
+                        if (selectFolderMode) {
+                            Surface(
+                                shape = CircleShape,
+                                color = RoundColors.SurfaceElevated,
+                                border = BorderStroke(1.dp, RoundColors.AccentAmber),
+                                modifier = Modifier.clickable { onSelectFolder(currentDir) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = RoundColors.AccentAmber,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.set_as_default_folder),
+                                        fontSize = 13.sp,
+                                        color = RoundColors.AccentAmber
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
                         Surface(
                             shape = CircleShape,
                             color = RoundColors.SurfaceElevated,
@@ -295,8 +339,20 @@ fun LocalFileBrowserScreen(
                         )
                     }
                 } else {
-                    items(entries, key = { it.absolutePath }) { file ->
-                        val isDir = file.isDirectory
+                    items(
+                        entries,
+                        key = {
+                            when (it) {
+                                is BrowserEntry.Directory -> "d_${it.file.absolutePath}"
+                                is BrowserEntry.Epub -> "e_${it.item.file.absolutePath}"
+                            }
+                        }
+                    ) { entry ->
+                        val isDir = entry is BrowserEntry.Directory
+                        val displayName = when (entry) {
+                            is BrowserEntry.Directory -> entry.file.name
+                            is BrowserEntry.Epub -> entry.item.name
+                        }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = RoundColors.SurfaceDark,
@@ -304,11 +360,14 @@ fun LocalFileBrowserScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !isImporting) {
-                                    if (isDir) {
-                                        currentDir = file
-                                        scope.launch { listState.scrollToItem(0) }
-                                    } else {
-                                        onSelectEpub(file)
+                                    when (entry) {
+                                        is BrowserEntry.Directory -> {
+                                            currentDir = entry.file
+                                            scope.launch { listState.scrollToItem(0) }
+                                        }
+                                        is BrowserEntry.Epub -> {
+                                            onSelectEpub(entry.item)
+                                        }
                                     }
                                 }
                         ) {
@@ -326,7 +385,7 @@ fun LocalFileBrowserScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = file.name,
+                                    text = displayName,
                                     fontSize = 14.sp,
                                     color = RoundColors.TextPrimary,
                                     maxLines = 1,
@@ -387,12 +446,14 @@ private fun openStoragePermissionSettings(context: Context) {
 }
 
 private fun hasStoragePermission(context: Context): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        ContextCompat.checkSelfPermission(
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
+        return true
+    }
+    if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+        return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_EXTERNAL_STORAGE
         ) == PackageManager.PERMISSION_GRANTED
     }
+    return false
 }
