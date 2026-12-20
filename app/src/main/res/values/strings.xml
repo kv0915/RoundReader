@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">RoundReader</string>
+    <string name="wifi_transfer">Wi-Fi</string>
+    <string name="import_epub">Import</string>
+    <string name="empty_bookshelf">No books yet.\nUse Wi-Fi or Import to add .epub files.</string>
+    <string name="delete_book_title">Remove this book?</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Remove</string>
+    <string name="next_chapter">Next Chapter</string>
+    <string name="end_of_book">End of Book</string>
+    <string name="font_size">Size</string>
+    <string name="line_spacing">Line</string>
+    <string name="toc">Chapters</string>
+    <string name="bookshelf">Shelf</string>
+    <string name="close">Close</string>
+    <string name="wifi_hint">Open on phone or PC browser:</string>
+    <string name="back_to_bookshelf">Back to Shelf</string>
+    <string name="import_success">Imported: %1$s</string>
+    <string name="import_failed">Import failed: %1$s</string>
+</resources>

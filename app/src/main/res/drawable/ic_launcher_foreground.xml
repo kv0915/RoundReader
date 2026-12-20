@@ -1,0 +1,67 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer minimalist round-screen bezel arc -->
+    <path
+        android:pathData="M54,26 A28,28 0 1,1 53.99,26 Z"
+        android:strokeColor="#6B8E9B"
+        android:strokeAlpha="0.55"
+        android:strokeWidth="1.8"
+        android:fillColor="@android:color/transparent" />
+
+    <!-- Left open book page -->
+    <path
+        android:pathData="M54,67 C47,63 39,62 34,63.5 L34,43 C39,41.5 47,42.5 54,47 Z"
+        android:strokeColor="#E6E2D8"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:fillColor="#181C23" />
+
+    <!-- Right open book page -->
+    <path
+        android:pathData="M54,67 C61,63 69,62 74,63.5 L74,43 C69,41.5 61,42.5 54,47 Z"
+        android:strokeColor="#E6E2D8"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:fillColor="#181C23" />
+
+    <!-- Center spine in muted amber-gold -->
+    <path
+        android:pathData="M54,47 L54,67"
+        android:strokeColor="#B89F7A"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+
+    <!-- Minimalist curved typography lines on left page -->
+    <path
+        android:pathData="M39,48.5 C42,48 46,48.5 49,50"
+        android:strokeColor="#E6E2D8"
+        android:strokeAlpha="0.7"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M39,54 C42,53.5 46,54 49,55.5"
+        android:strokeColor="#E6E2D8"
+        android:strokeAlpha="0.55"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round" />
+
+    <!-- Minimalist curved typography lines on right page -->
+    <path
+        android:pathData="M59,50 C62,48.5 66,48 69,48.5"
+        android:strokeColor="#E6E2D8"
+        android:strokeAlpha="0.7"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M59,55.5 C62,54 66,53.5 69,54"
+        android:strokeColor="#B89F7A"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round" />
+</vector>
